@@ -148,10 +148,6 @@ cd backend && pytest -v
 cd frontend && npx vitest run
 ```
 
-## Screenshots
-
-> Placeholder: Add screenshots of Dashboard, Run Details, and Temporal UI here.
-
 ## Future Improvements
 
 - WebSocket live updates for run status

@@ -1,5 +1,5 @@
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -115,11 +115,13 @@ class RunService:
             )
         )
 
-        if classification.should_wake:
+        should_wake = classification.should_wake or event.event_type.value == "delivered"
+        if should_wake:
             await self.temporal.signal_workflow(
                 run.temporal_workflow_id,
                 "incoming_event",
                 {
+                    "event_id": event.event_id,
                     "event_type": event.event_type.value,
                     "payload": event.payload,
                     "source": event.source,
@@ -207,6 +209,14 @@ class RunService:
                 await self.repo.increment_counter(run.id, "escalation_count")
 
         memory_snapshot = context_data.get("memory_snapshot", context_data)
+        run.last_wake_reason = memory_snapshot.get("last_wake_reason")
+        if status == "sleeping":
+            run.agent_state = "sleeping"
+            hours = memory_snapshot.get("last_wake_hours")
+            run.next_wake_at = datetime.now(timezone.utc) + timedelta(hours=hours) if hours else None
+        elif final_report:
+            run.agent_state = "completed"
+            run.next_wake_at = None
         for mem in memory_snapshot.get("working_memory", [])[-3:]:
             await self.repo.add_memory_entry(
                 MemoryEntry(run_id=run.id, memory_type="working", content=mem)

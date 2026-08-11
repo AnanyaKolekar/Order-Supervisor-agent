@@ -98,6 +98,9 @@ class WorkflowRun(Base):
     memory_update_count: Mapped[int] = mapped_column(Integer, default=0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    agent_state: Mapped[str] = mapped_column(String(32), default="sleeping")
+    last_wake_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    next_wake_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     supervisor: Mapped["Supervisor"] = relationship(back_populates="runs")

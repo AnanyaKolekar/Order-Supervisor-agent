@@ -11,6 +11,7 @@ with workflow.unsafe.imports_passed_through():
 
 @dataclass
 class PendingEvent:
+    event_id: str
     event_type: str
     payload: dict | None = None
     source: str = "external"
@@ -27,7 +28,10 @@ class OrderSupervisorWorkflow:
             "timeline": [],
         }
         self.pending_events: list[PendingEvent] = []
+        self.processed_event_ids: set[str] = set()
+        self.last_wake_reason = "workflow_started"
         self.is_paused: bool = False
+        self.manual_resume_pending: bool = False
         self.should_terminate: bool = False
         self.accumulated_tool_results: list[dict] = []
 
@@ -42,7 +46,7 @@ class OrderSupervisorWorkflow:
 
         await self._process_inference(
             run_id, supervisor_config, order_data,
-            trigger="workflow_start",
+            trigger="workflow_started",
             event_type="order_created",
         )
 
@@ -55,7 +59,7 @@ class OrderSupervisorWorkflow:
 
             next_wake_hours = self.context_state.get("last_wake_hours", 4.0)
             await workflow.wait_condition(
-                lambda: len(self.pending_events) > 0 or self.should_terminate or self.is_paused,
+                lambda: len(self.pending_events) > 0 or self.manual_resume_pending or self.should_terminate or self.is_paused,
                 timeout=timedelta(hours=next_wake_hours),
             )
 
@@ -65,11 +69,14 @@ class OrderSupervisorWorkflow:
             if self.is_paused:
                 continue
 
-            if not self.pending_events:
+            if self.manual_resume_pending:
+                self.manual_resume_pending = False
+                await self._process_inference(run_id, supervisor_config, order_data, trigger="manual_resume")
+            elif not self.pending_events:
                 workflow.logger.info("Timer expired, waking workflow")
                 await self._process_inference(
                     run_id, supervisor_config, order_data,
-                    trigger="timer_expired",
+                    trigger="scheduled_timer",
                 )
                 if self.context_state.get("should_close"):
                     self.should_terminate = True
@@ -77,21 +84,25 @@ class OrderSupervisorWorkflow:
 
             while self.pending_events:
                 event = self.pending_events.pop(0)
+                if event.event_id in self.processed_event_ids:
+                    continue
+                self.processed_event_ids.add(event.event_id)
                 await self._process_inference(
                     run_id, supervisor_config, order_data,
-                    trigger="signal_received",
+                    trigger="event_signal",
                     event_type=event.event_type,
                     event_payload=event.payload,
                 )
-                if self.context_state.get("should_close"):
+                if event.event_type == "delivered":
+                    self.context_state["terminal_event"] = "delivered"
                     self.should_terminate = True
                     break
 
             if self.context_state.get("should_close"):
                 self.should_terminate = True
 
-        final_status = "terminated" if self.should_terminate and not self.context_state.get("should_close") else "completed"
-        if self.context_state.get("should_close"):
+        final_status = "terminated" if self.should_terminate else "completed"
+        if self.context_state.get("terminal_event") == "delivered" or self.context_state.get("should_close"):
             final_status = "completed"
 
         report = await workflow.execute_activity(
@@ -128,6 +139,8 @@ class OrderSupervisorWorkflow:
         )
 
         self.context_state = result["context_state"]
+        self.last_wake_reason = trigger
+        self.context_state["last_wake_reason"] = trigger
         self.context_state["last_wake_hours"] = result["next_wake_hours"]
         self.context_state["should_close"] = result["should_close"]
         self.accumulated_tool_results.extend(result["tool_results"])
@@ -144,6 +157,7 @@ class OrderSupervisorWorkflow:
         workflow.logger.info(f"Signal received: incoming_event - {payload.get('event_type')}")
         self.pending_events.append(
             PendingEvent(
+                event_id=payload.get("event_id", ""),
                 event_type=payload.get("event_type", "unknown_event"),
                 payload=payload.get("payload"),
                 source=payload.get("source", "external"),
@@ -166,6 +180,7 @@ class OrderSupervisorWorkflow:
     async def resume(self, payload: dict) -> None:
         workflow.logger.info("Workflow resumed")
         self.is_paused = False
+        self.manual_resume_pending = True
 
     @workflow.query
     def get_state(self) -> dict:
@@ -173,4 +188,5 @@ class OrderSupervisorWorkflow:
             "context_state": self.context_state,
             "pending_events": len(self.pending_events),
             "is_paused": self.is_paused,
+            "last_wake_reason": self.last_wake_reason,
         }

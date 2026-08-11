@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -123,12 +123,16 @@ class RunResponse(BaseModel):
     memory_update_count: int
     started_at: datetime | None
     completed_at: datetime | None
+    agent_state: str
+    last_wake_reason: str | None
+    next_wake_at: datetime | None
     created_at: datetime
     order: OrderResponse | None = None
     supervisor: SupervisorResponse | None = None
 
 
 class EventCreate(BaseModel):
+    event_id: str = Field(default_factory=lambda: str(uuid4()))
     event_type: EventType
     payload: dict | None = None
     source: str = "external"
