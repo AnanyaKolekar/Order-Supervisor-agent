@@ -1,6 +1,6 @@
 # Order Supervisor AI
 
-A production-quality AI-powered Order Supervisor platform that manages one long-running Temporal Workflow per order. Built for the SagePilot AI Internship Assignment.
+A production-quality AI-powered Order Supervisor platform that manages one long-running Temporal Workflow per order.
 
 ## Overview
 
