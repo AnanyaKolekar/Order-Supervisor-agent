@@ -1,0 +1,5 @@
+.env
+backend/.venv/
+backend/.pytest_cache/
+frontend/.next/
+frontend/node_modules/
